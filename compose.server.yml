@@ -1,0 +1,47 @@
+# Deployment stack for a NixOS server that already runs nginx and a Cloudflare
+# tunnel of its own. No cloudflared here: the server's tunnel reaches the site
+# through nginx on 127.0.0.1:8764.
+#
+# The server provides, outside this repo:
+#   /run/secrets/afro-env      decrypted by sops-nix, with
+#                                POSTGRES_PASSWORD=...
+#                                ADMIN_PASSWORD=...
+#                                DATABASE_URL=postgres://afro:<POSTGRES_PASSWORD>@db:5432/afro?sslmode=disable
+#   /var/lib/afro/postgres     the database files
+#
+# DATABASE_URL sits in the env file whole because compose only fills ${...}
+# from its own .env, which a read-only checkout does not have.
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    env_file: /run/secrets/afro-env
+    environment:
+      POSTGRES_USER: afro
+      POSTGRES_DB: afro
+    volumes:
+      - /var/lib/afro/postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U afro -d afro"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    env_file: /run/secrets/afro-env
+    environment:
+      PORT: "8080"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  web:
+    build: ./frontend
+    restart: unless-stopped
+    ports:
+      # Local access only; nginx and the server's tunnel sit in front.
+      - "127.0.0.1:8764:80"
+    depends_on:
+      - backend
