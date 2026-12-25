@@ -12,7 +12,7 @@ import (
 func main() {
 	ctx := context.Background()
 
-	st, err := store.Open(ctx, env("DATABASE_URL", "postgres://afro:afro@db:5432/afro?sslmode=disable"))
+	st, err := store.Open(ctx, env("DATABASE_PATH", "/data/afro.db"))
 	if err != nil {
 		log.Fatalf("db: %v", err)
 	}

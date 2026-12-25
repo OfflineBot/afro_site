@@ -1,6 +1,7 @@
 # Afro Sites
 
-Score board for subjects rated on a set of tasks (0–100). React + Go Fiber + Postgres, all in Docker.
+Score board for subjects rated on a set of tasks (0–100). React + Go Fiber + SQLite, all in Docker.
+The whole database is one file, `afro.db` in the backend's `/data`.
 
 ## Develop
 
@@ -107,7 +108,10 @@ Names are unique per set, not globally. `PUT /api/subjects/:id/set` takes `{set_
 moves a model, `null` putting it back among the unassigned. `PUT /api/tasksets/:id/default`
 makes a set the one the board opens with.
 
-A database from before task sets migrates on startup: a set named `Set 1` is created, marked
-default, and every existing task and model joins it. No id changes, so every score stays
-attached to its task. Rename that set afterwards to whatever the generation should be
-called.
+A fresh database starts with one set named `Set 1`, marked default. Rename it to whatever
+the generation should be called.
+
+### Backup
+
+Copy `afro.db` while the backend is stopped, or take a consistent copy while it runs with
+`sqlite3 afro.db ".backup afro-backup.db"`.
