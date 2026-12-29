@@ -920,3 +920,9 @@ input[type="checkbox"]:disabled {
 .submission-note {
   margin-top: 6px;
 }
+
+.badge.warn {
+  color: var(--yellow);
+  border-color: color-mix(in oklab, var(--yellow) 40%, var(--surface0));
+  white-space: nowrap;
+}

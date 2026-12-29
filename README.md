@@ -44,6 +44,8 @@ the tunnel.
 - **Approve** — only when logged in. Models sent to the API wait here. Name, group and note can
   be corrected before approving. The API only ever adds new models: a name that is already on
   the board is refused, so nothing is overwritten.
+  Submissions with the same name all wait side by side, marked `2× in queue`, and *Approve all*
+  leaves them alone: approve the right one, then rename or reject the rest.
 
 Deleting a model, group or task asks for the admin password again. Deleting a group keeps its
 models; they become ungrouped. Deleting a model or task removes its scores for good.

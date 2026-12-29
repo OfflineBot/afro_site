@@ -15,7 +15,9 @@ export default function ApprovePanel({ data }: { data: Data }) {
   const draft = (s: Submission) => drafts[s.id] ?? draftOf(s);
   const taken = (name: string) => data.models.some((m) => m.name === name.trim());
   const ready = (d: Draft) => d.model.trim() !== "" && d.group.trim() !== "" && !taken(d.model);
-  const approvable = data.submissions.filter((s) => ready(draft(s)));
+  const queued = (name: string) =>
+    data.submissions.filter((s) => draft(s).model.trim() === name.trim()).length;
+  const approvable = data.submissions.filter((s) => ready(draft(s)) && queued(draft(s).model) === 1);
 
   return (
     <>
@@ -55,6 +57,7 @@ export default function ApprovePanel({ data }: { data: Data }) {
             draft={draft(s)}
             onEdit={(d) => setDrafts((prev) => ({ ...prev, [s.id]: d }))}
             taken={taken(draft(s).model)}
+            queued={queued(draft(s).model)}
             ready={ready(draft(s))}
             data={data}
             run={run}
@@ -70,6 +73,7 @@ function SubmissionCard({
   draft,
   onEdit,
   taken,
+  queued,
   ready,
   data,
   run,
@@ -78,6 +82,7 @@ function SubmissionCard({
   draft: Draft;
   onEdit: (d: Draft) => void;
   taken: boolean;
+  queued: number;
   ready: boolean;
   data: Data;
   run: (action: () => Promise<unknown>) => void;
@@ -96,6 +101,7 @@ function SubmissionCard({
           value={draft.model}
           onChange={(e) => onEdit({ ...draft, model: e.target.value })}
         />
+        {queued > 1 && <span className="badge warn">{queued}× in queue</span>}
         {taken ? <span className="badge off">name taken</span> : <span className="badge on">new</span>}
       </div>
       <div className="row subtitle-row">
