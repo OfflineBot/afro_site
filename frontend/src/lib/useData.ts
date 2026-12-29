@@ -1,60 +1,60 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, type Score, type Subject, type Task, type TaskSet } from "./api";
+import { api, type Group, type Model, type Score, type Submission, type Task } from "./api";
 
 export type Data = {
-  subjects: Subject[];
+  groups: Group[];
+  models: Model[];
   tasks: Task[];
-  taskSets: TaskSet[];
-  // Only an admin ever receives these; the API leaves them out for everyone else.
-  archivedSubjects: Subject[];
-  archivedTasks: Task[];
-  cell: (subjectId: number, taskId: number) => Score | undefined;
+  submissions: Submission[];
+  cell: (modelId: number, taskId: number) => Score | undefined;
   reload: () => Promise<void>;
   loading: boolean;
   error: string | null;
 };
 
-export function useData(): Data {
-  const [subjects, setSubjects] = useState<Subject[]>([]);
+export function useData(admin: boolean): Data {
+  const [groups, setGroups] = useState<Group[]>([]);
+  const [models, setModels] = useState<Model[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [scores, setScores] = useState<Score[]>([]);
-  const [taskSets, setTaskSets] = useState<TaskSet[]>([]);
+  const [submissions, setSubmissions] = useState<Submission[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const reload = useCallback(async () => {
     try {
-      const [s, t, v, sets] = await Promise.all([
-        api.subjects(),
+      const [g, m, t, s, sub] = await Promise.all([
+        api.groups(),
+        api.models(),
         api.tasks(),
         api.scores(),
-        api.taskSets(),
+        admin ? api.submissions() : Promise.resolve([]),
       ]);
-      setSubjects(s);
+      setGroups(g);
+      setModels(m);
       setTasks(t);
-      setScores(v);
-      setTaskSets(sets);
+      setScores(s);
+      setSubmissions(sub);
       setError(null);
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [admin]);
 
   useEffect(() => {
     void reload();
   }, [reload]);
 
-  const byCell = new Map(scores.map((s) => [`${s.subject_id}:${s.task_id}`, s]));
+  const byCell = new Map(scores.map((s) => [`${s.model_id}:${s.task_id}`, s]));
 
   return {
-    subjects: subjects.filter((s) => !s.archived),
-    tasks: tasks.filter((t) => !t.archived),
-    archivedSubjects: subjects.filter((s) => s.archived),
-    archivedTasks: tasks.filter((t) => t.archived),
-    taskSets,
-    cell: (subjectId, taskId) => byCell.get(`${subjectId}:${taskId}`),
+    groups,
+    models,
+    tasks,
+    submissions,
+    cell: (modelId, taskId) => byCell.get(`${modelId}:${taskId}`),
     reload,
     loading,
     error,

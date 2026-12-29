@@ -1,27 +1,25 @@
-export type Subject = {
+export type Group = { id: number; name: string; position: number };
+export type Model = {
   id: number;
   name: string;
   note: string;
   position: number;
-  reference: boolean;
-  size: number | null;
-  archived: boolean;
-  // null means the subject has not been put into a task set yet.
-  set_id: number | null;
+  group_id: number | null;
 };
-export type Task = {
-  id: number;
-  name: string;
-  position: number;
-  archived: boolean;
-  set_id: number;
-};
-export type TaskSet = { id: number; name: string; position: number; default: boolean };
+export type Task = { id: number; name: string; position: number };
 export type Score = {
-  subject_id: number;
+  model_id: number;
   task_id: number;
   value: number | null;
   computed: boolean;
+};
+export type Submission = {
+  id: number;
+  group: string;
+  model: string;
+  note: string;
+  scores: Record<string, number>;
+  created_at: string;
 };
 
 const TOKEN_KEY = "afro.token";
@@ -32,7 +30,12 @@ export const token = {
   clear: () => localStorage.removeItem(TOKEN_KEY),
 };
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function request<T>(
+  method: string,
+  path: string,
+  body?: unknown,
+  headers: Record<string, string> = {},
+): Promise<T> {
   const auth = token.get();
   const res = await fetch("/api" + path, {
     method,
@@ -40,6 +43,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     headers: {
       ...(body === undefined ? {} : { "Content-Type": "application/json" }),
       ...(auth ? { Authorization: "Bearer " + auth } : {}),
+      ...headers,
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
@@ -49,41 +53,41 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   return data as T;
 }
 
+const remove = (path: string, password: string) =>
+  request<void>("DELETE", path, undefined, { "X-Admin-Password": password });
+
 export const api = {
   session: () => request<{ admin: boolean }>("GET", "/session"),
   login: (password: string) => request<{ token: string }>("POST", "/login", { password }),
 
-  subjects: () => request<Subject[]>("GET", "/subjects"),
-  createSubject: (name: string, setId: number | null) =>
-    request<Subject>("POST", "/subjects", {
-      name,
-      note: "",
-      reference: false,
-      size: null,
-      set_id: setId,
-    }),
-  updateSubject: (id: number, name: string, note: string, reference: boolean, size: number | null) =>
-    request<Subject>("PATCH", `/subjects/${id}`, { name, note, reference, size }),
-  moveSubject: (id: number, setId: number | null) =>
-    request<Subject>("PUT", `/subjects/${id}/set`, { set_id: setId }),
-  archiveSubject: (id: number, archived: boolean) =>
-    request<Subject>("PUT", `/subjects/${id}/archived`, { archived }),
-  reorderSubjects: (ids: number[]) => request<Subject[]>("PUT", "/subjects/order", { ids }),
+  groups: () => request<Group[]>("GET", "/groups"),
+  createGroup: (name: string) => request<Group>("POST", "/groups", { name }),
+  renameGroup: (id: number, name: string) => request<Group>("PATCH", `/groups/${id}`, { name }),
+  reorderGroups: (ids: number[]) => request<Group[]>("PUT", "/groups/order", { ids }),
+  deleteGroup: (id: number, password: string) => remove(`/groups/${id}`, password),
 
-  taskSets: () => request<TaskSet[]>("GET", "/tasksets"),
-  createTaskSet: (name: string) => request<TaskSet>("POST", "/tasksets", { name }),
-  renameTaskSet: (id: number, name: string) =>
-    request<TaskSet>("PATCH", `/tasksets/${id}`, { name }),
-  makeDefaultTaskSet: (id: number) => request<void>("PUT", `/tasksets/${id}/default`, {}),
+  models: () => request<Model[]>("GET", "/models"),
+  createModel: (name: string, groupId: number | null) =>
+    request<Model>("POST", "/models", { name, group_id: groupId }),
+  updateModel: (model: Model) =>
+    request<Model>("PATCH", `/models/${model.id}`, {
+      name: model.name,
+      note: model.note,
+      group_id: model.group_id,
+    }),
+  reorderModels: (ids: number[]) => request<Model[]>("PUT", "/models/order", { ids }),
+  deleteModel: (id: number, password: string) => remove(`/models/${id}`, password),
 
   tasks: () => request<Task[]>("GET", "/tasks"),
-  createTask: (setId: number, name: string) =>
-    request<Task>("POST", "/tasks", { name, set_id: setId }),
-  updateTask: (id: number, name: string) => request<Task>("PATCH", `/tasks/${id}`, { name }),
-  archiveTask: (id: number, archived: boolean) =>
-    request<Task>("PUT", `/tasks/${id}/archived`, { archived }),
+  createTask: (name: string) => request<Task>("POST", "/tasks", { name }),
+  renameTask: (id: number, name: string) => request<Task>("PATCH", `/tasks/${id}`, { name }),
   reorderTasks: (ids: number[]) => request<Task[]>("PUT", "/tasks/order", { ids }),
+  deleteTask: (id: number, password: string) => remove(`/tasks/${id}`, password),
 
   scores: () => request<Score[]>("GET", "/scores"),
   setScore: (score: Score) => request<Score | void>("PUT", "/scores", score),
+
+  submissions: () => request<Submission[]>("GET", "/submissions"),
+  approve: (id: number) => request<Model>("POST", `/submissions/${id}/approve`),
+  reject: (id: number) => request<void>("DELETE", `/submissions/${id}`),
 };

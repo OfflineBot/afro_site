@@ -3,7 +3,9 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 
@@ -13,52 +15,56 @@ import (
 
 var ErrNotFound = errors.New("not found")
 
-// ErrConflict reports a violated unique constraint, e.g. a duplicate name.
 var ErrConflict = errors.New("conflict")
 
-// ErrInvalidRef reports a score pointing at a subject or task that does not exist.
 var ErrInvalidRef = errors.New("invalid reference")
+
+var ErrQueueFull = errors.New("queue full")
+
+type UnknownTaskError struct{ Name string }
+
+func (e UnknownTaskError) Error() string { return fmt.Sprintf("unknown task %q", e.Name) }
+
+const MaxPending = 500
 
 type Store struct{ db *sql.DB }
 
-type Subject struct {
-	ID        int    `json:"id"`
-	Name      string `json:"name"`
-	Note      string `json:"note"`
-	Position  int    `json:"position"`
-	Reference bool   `json:"reference"`
-	// Size is a parameter count in billions, nil when unknown.
-	Size     *float64 `json:"size"`
-	Archived bool     `json:"archived"`
-	// SetID is nil for a subject that has not been put into a task set yet.
-	SetID *int `json:"set_id"`
+type Group struct {
+	ID       int    `json:"id"`
+	Name     string `json:"name"`
+	Position int    `json:"position"`
+}
+
+type Model struct {
+	ID       int    `json:"id"`
+	Name     string `json:"name"`
+	Note     string `json:"note"`
+	Position int    `json:"position"`
+	GroupID  *int   `json:"group_id"`
 }
 
 type Task struct {
 	ID       int    `json:"id"`
 	Name     string `json:"name"`
 	Position int    `json:"position"`
-	Archived bool   `json:"archived"`
-	SetID    int    `json:"set_id"`
 }
 
-type TaskSet struct {
-	ID       int    `json:"id"`
-	Name     string `json:"name"`
-	Position int    `json:"position"`
-	Default  bool   `json:"default"`
-}
-
-// A Score row exists as soon as a task is marked computed; Value stays nil until
-// the number itself is known.
 type Score struct {
-	SubjectID int      `json:"subject_id"`
-	TaskID    int      `json:"task_id"`
-	Value     *float64 `json:"value"`
-	Computed  bool     `json:"computed"`
+	ModelID  int      `json:"model_id"`
+	TaskID   int      `json:"task_id"`
+	Value    *float64 `json:"value"`
+	Computed bool     `json:"computed"`
 }
 
-// Open opens the database file, creating it and its directory on first start.
+type Submission struct {
+	ID        int                `json:"id"`
+	Group     string             `json:"group"`
+	Model     string             `json:"model"`
+	Note      string             `json:"note"`
+	Scores    map[string]float64 `json:"scores"`
+	CreatedAt string             `json:"created_at"`
+}
+
 func Open(ctx context.Context, path string) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return nil, err
@@ -68,8 +74,6 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	// One writer at a time is all SQLite allows; a single connection keeps it from
-	// ever answering "database is locked".
 	db.SetMaxOpenConns(1)
 	if err := db.PingContext(ctx); err != nil {
 		db.Close()
@@ -80,197 +84,204 @@ func Open(ctx context.Context, path string) (*Store, error) {
 
 func (s *Store) Close() { s.db.Close() }
 
+const schema = `
+	CREATE TABLE IF NOT EXISTS model_groups (
+		id       INTEGER PRIMARY KEY,
+		name     TEXT NOT NULL UNIQUE,
+		position INTEGER NOT NULL DEFAULT 0
+	);
+	CREATE TABLE IF NOT EXISTS models (
+		id       INTEGER PRIMARY KEY,
+		name     TEXT NOT NULL UNIQUE,
+		note     TEXT NOT NULL DEFAULT '',
+		position INTEGER NOT NULL DEFAULT 0,
+		group_id INTEGER REFERENCES model_groups(id) ON DELETE SET NULL
+	);
+	CREATE TABLE IF NOT EXISTS tasks (
+		id       INTEGER PRIMARY KEY,
+		name     TEXT NOT NULL UNIQUE,
+		position INTEGER NOT NULL DEFAULT 0
+	);
+	CREATE TABLE IF NOT EXISTS scores (
+		model_id INTEGER NOT NULL REFERENCES models(id) ON DELETE CASCADE,
+		task_id  INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+		value    REAL CHECK (value >= 0 AND value <= 100),
+		computed BOOLEAN NOT NULL DEFAULT 0,
+		PRIMARY KEY (model_id, task_id)
+	);
+	CREATE TABLE IF NOT EXISTS submissions (
+		id         INTEGER PRIMARY KEY AUTOINCREMENT,
+		group_name TEXT NOT NULL,
+		model_name TEXT NOT NULL,
+		note       TEXT NOT NULL DEFAULT '',
+		scores     TEXT NOT NULL,
+		created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+	);
+`
+
+const fromTaskSets = `
+	ALTER TABLE scores RENAME TO old_scores;
+	ALTER TABLE subjects RENAME TO old_subjects;
+	ALTER TABLE tasks RENAME TO old_tasks;
+` + schema + `
+	CREATE TEMP TABLE keep AS
+		SELECT id FROM task_sets ORDER BY is_default DESC, position, id LIMIT 1;
+
+	INSERT INTO tasks (id, name, position)
+		SELECT id, name, ROW_NUMBER() OVER (ORDER BY archived, position, id)
+		FROM old_tasks WHERE set_id = (SELECT id FROM keep);
+
+	INSERT INTO models (id, name, note, position)
+		SELECT id, name, note, ROW_NUMBER() OVER (ORDER BY archived, position, id)
+		FROM old_subjects WHERE set_id = (SELECT id FROM keep);
+
+	INSERT INTO scores (model_id, task_id, value, computed)
+		SELECT subject_id, task_id, value, computed FROM old_scores
+		WHERE subject_id IN (SELECT id FROM models) AND task_id IN (SELECT id FROM tasks);
+
+	DROP TABLE old_scores;
+	DROP TABLE old_subjects;
+	DROP TABLE old_tasks;
+	DROP TABLE task_sets;
+	DROP TABLE keep;
+`
+
 func (s *Store) Migrate(ctx context.Context) error {
-	_, err := s.db.ExecContext(ctx, `
-		CREATE TABLE IF NOT EXISTS task_sets (
-			id         INTEGER PRIMARY KEY,
-			name       TEXT NOT NULL UNIQUE,
-			position   INTEGER NOT NULL DEFAULT 0,
-			is_default BOOLEAN NOT NULL DEFAULT 0
-		);
-		CREATE TABLE IF NOT EXISTS subjects (
-			id        INTEGER PRIMARY KEY,
-			name      TEXT NOT NULL,
-			note      TEXT NOT NULL DEFAULT '',
-			position  INTEGER NOT NULL DEFAULT 0,
-			reference BOOLEAN NOT NULL DEFAULT 0,
-			size      REAL CHECK (size > 0),
-			archived  BOOLEAN NOT NULL DEFAULT 0,
-			-- NULL for a subject that has not been put into a task set yet.
-			set_id    INTEGER REFERENCES task_sets(id)
-		);
-		CREATE TABLE IF NOT EXISTS tasks (
-			id       INTEGER PRIMARY KEY,
-			name     TEXT NOT NULL,
-			position INTEGER NOT NULL DEFAULT 0,
-			archived BOOLEAN NOT NULL DEFAULT 0,
-			set_id   INTEGER NOT NULL REFERENCES task_sets(id) ON DELETE CASCADE
-		);
-		CREATE TABLE IF NOT EXISTS scores (
-			subject_id INTEGER NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
-			task_id    INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
-			value      REAL CHECK (value >= 0 AND value <= 100),
-			computed   BOOLEAN NOT NULL DEFAULT 0,
-			PRIMARY KEY (subject_id, task_id)
-		);
-
-		-- Names only have to be unique inside a set, so two sets can both have "Math"
-		-- and a model measured again in a later generation keeps its name.
-		CREATE UNIQUE INDEX IF NOT EXISTS tasks_set_name_key ON tasks (set_id, name);
-		CREATE UNIQUE INDEX IF NOT EXISTS subjects_set_name_key ON subjects (set_id, name);
-
-		-- A fresh board starts with one set, and exactly one set is the one the board
-		-- opens with.
-		INSERT INTO task_sets (name, position)
-			SELECT 'Set 1', 1 WHERE NOT EXISTS (SELECT 1 FROM task_sets);
-		UPDATE task_sets SET is_default = 1
-			WHERE id = (SELECT id FROM task_sets ORDER BY position, id LIMIT 1)
-			  AND NOT EXISTS (SELECT 1 FROM task_sets WHERE is_default);
-	`)
-	return err
-}
-
-// Subjects leaves the archive out unless withArchived is set; only an admin sees it.
-func (s *Store) Subjects(ctx context.Context, withArchived bool) ([]Subject, error) {
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, name, note, position, reference, size, archived, set_id FROM subjects
-		 WHERE ?1 OR NOT archived ORDER BY position, id`, withArchived)
-	if err != nil {
-		return nil, err
+	var legacy bool
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'task_sets')`).
+		Scan(&legacy); err != nil {
+		return err
 	}
-	return collect(rows, func(r *sql.Rows) (Subject, error) {
-		var v Subject
-		return v, r.Scan(&v.ID, &v.Name, &v.Note, &v.Position, &v.Reference, &v.Size,
-			&v.Archived, &v.SetID)
-	})
-}
-
-func (s *Store) CreateSubject(ctx context.Context, name, note string, reference bool, size *float64, setID *int) (Subject, error) {
-	v := Subject{Name: name, Note: note, Reference: reference, Size: size, SetID: setID}
-	err := s.db.QueryRowContext(ctx,
-		`INSERT INTO subjects (name, note, position, reference, size, set_id)
-		 VALUES (?1, ?2, (SELECT COALESCE(MAX(position), 0) + 1 FROM subjects), ?3, ?4, ?5)
-		 RETURNING id, position`, name, note, reference, size, setID).Scan(&v.ID, &v.Position)
-	return v, wrap(err)
-}
-
-// MoveSubject puts a subject into a task set, or out of every set when setID is nil.
-func (s *Store) MoveSubject(ctx context.Context, id int, setID *int) (Subject, error) {
-	v := Subject{ID: id}
-	err := s.db.QueryRowContext(ctx,
-		`UPDATE subjects SET set_id = ?2, position =
-		   (SELECT COALESCE(MAX(position), 0) + 1 FROM subjects WHERE set_id IS ?2)
-		 WHERE id = ?1
-		 RETURNING name, note, position, reference, size, archived, set_id`,
-		id, setID).Scan(&v.Name, &v.Note, &v.Position, &v.Reference, &v.Size, &v.Archived, &v.SetID)
-	return v, wrap(err)
-}
-
-func (s *Store) SetDefaultTaskSet(ctx context.Context, id int) error {
+	if !legacy {
+		_, err := s.db.ExecContext(ctx, schema)
+		return err
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-
-	if _, err := tx.ExecContext(ctx, `UPDATE task_sets SET is_default = (id = ?1)`, id); err != nil {
-		return wrap(err)
-	}
-	var exists bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM task_sets WHERE id = ?1)`, id).
-		Scan(&exists); err != nil {
+	if _, err := tx.ExecContext(ctx, fromTaskSets); err != nil {
 		return err
-	}
-	if !exists {
-		return ErrNotFound
 	}
 	return tx.Commit()
 }
 
-func (s *Store) UpdateSubject(ctx context.Context, id int, name, note string, reference bool, size *float64) (Subject, error) {
-	v := Subject{ID: id}
+func (s *Store) Groups(ctx context.Context) ([]Group, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, name, position FROM model_groups ORDER BY position, id`)
+	if err != nil {
+		return nil, err
+	}
+	return collect(rows, func(r *sql.Rows) (Group, error) {
+		var v Group
+		return v, r.Scan(&v.ID, &v.Name, &v.Position)
+	})
+}
+
+func (s *Store) CreateGroup(ctx context.Context, name string) (Group, error) {
+	v := Group{Name: name}
 	err := s.db.QueryRowContext(ctx,
-		`UPDATE subjects SET name = ?2, note = ?3, reference = ?4, size = ?5
-		 WHERE id = ?1 RETURNING name, note, position, reference, size, set_id`,
-		id, name, note, reference, size).Scan(&v.Name, &v.Note, &v.Position, &v.Reference,
-		&v.Size, &v.SetID)
+		`INSERT INTO model_groups (name, position)
+		 VALUES (?1, (SELECT COALESCE(MAX(position), 0) + 1 FROM model_groups))
+		 RETURNING id, position`, name).Scan(&v.ID, &v.Position)
 	return v, wrap(err)
 }
 
-// Restoring puts the row back at the end, since its old position was reused meanwhile.
-func (s *Store) ArchiveSubject(ctx context.Context, id int, archived bool) (Subject, error) {
-	v := Subject{ID: id}
+func (s *Store) RenameGroup(ctx context.Context, id int, name string) (Group, error) {
+	v := Group{ID: id}
 	err := s.db.QueryRowContext(ctx,
-		`UPDATE subjects SET archived = ?2, position = CASE WHEN ?2 THEN position
-		   ELSE (SELECT COALESCE(MAX(position), 0) + 1 FROM subjects s
-		         WHERE NOT s.archived AND s.set_id IS subjects.set_id) END
-		 WHERE id = ?1 RETURNING name, note, position, reference, size, archived, set_id`,
-		id, archived).Scan(&v.Name, &v.Note, &v.Position, &v.Reference, &v.Size, &v.Archived,
-		&v.SetID)
+		`UPDATE model_groups SET name = ?2 WHERE id = ?1 RETURNING name, position`, id, name).
+		Scan(&v.Name, &v.Position)
 	return v, wrap(err)
 }
 
-func (s *Store) Tasks(ctx context.Context, withArchived bool) ([]Task, error) {
+func (s *Store) DeleteGroup(ctx context.Context, id int) error {
+	return s.exec(ctx, `DELETE FROM model_groups WHERE id = ?1`, id)
+}
+
+func (s *Store) Models(ctx context.Context) ([]Model, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, name, position, archived, set_id FROM tasks
-		 WHERE ?1 OR NOT archived ORDER BY position, id`, withArchived)
+		`SELECT id, name, note, position, group_id FROM models ORDER BY position, id`)
+	if err != nil {
+		return nil, err
+	}
+	return collect(rows, func(r *sql.Rows) (Model, error) {
+		var v Model
+		return v, r.Scan(&v.ID, &v.Name, &v.Note, &v.Position, &v.GroupID)
+	})
+}
+
+func (s *Store) CreateModel(ctx context.Context, name string, groupID *int) (Model, error) {
+	return createModel(ctx, s.db, name, "", groupID)
+}
+
+type querier interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+func createModel(ctx context.Context, q querier, name, note string, groupID *int) (Model, error) {
+	v := Model{Name: name, Note: note, GroupID: groupID}
+	err := q.QueryRowContext(ctx,
+		`INSERT INTO models (name, note, position, group_id)
+		 VALUES (?1, ?2, (SELECT COALESCE(MAX(position), 0) + 1 FROM models), ?3)
+		 RETURNING id, position`, name, note, groupID).Scan(&v.ID, &v.Position)
+	return v, wrap(err)
+}
+
+func (s *Store) UpdateModel(ctx context.Context, id int, name, note string, groupID *int) (Model, error) {
+	v := Model{ID: id}
+	err := s.db.QueryRowContext(ctx,
+		`UPDATE models SET name = ?2, note = ?3, group_id = ?4,
+		   position = CASE WHEN group_id IS ?4 THEN position
+		     ELSE (SELECT COALESCE(MAX(position), 0) + 1 FROM models) END
+		 WHERE id = ?1 RETURNING name, note, position, group_id`,
+		id, name, note, groupID).Scan(&v.Name, &v.Note, &v.Position, &v.GroupID)
+	return v, wrap(err)
+}
+
+func (s *Store) DeleteModel(ctx context.Context, id int) error {
+	return s.exec(ctx, `DELETE FROM models WHERE id = ?1`, id)
+}
+
+func (s *Store) Tasks(ctx context.Context) ([]Task, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, name, position FROM tasks ORDER BY position, id`)
 	if err != nil {
 		return nil, err
 	}
 	return collect(rows, func(r *sql.Rows) (Task, error) {
 		var v Task
-		return v, r.Scan(&v.ID, &v.Name, &v.Position, &v.Archived, &v.SetID)
+		return v, r.Scan(&v.ID, &v.Name, &v.Position)
 	})
 }
 
-func (s *Store) TaskSets(ctx context.Context) ([]TaskSet, error) {
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, name, position, is_default FROM task_sets ORDER BY position, id`)
-	if err != nil {
-		return nil, err
-	}
-	return collect(rows, func(r *sql.Rows) (TaskSet, error) {
-		var v TaskSet
-		return v, r.Scan(&v.ID, &v.Name, &v.Position, &v.Default)
-	})
-}
-
-func (s *Store) CreateTaskSet(ctx context.Context, name string) (TaskSet, error) {
-	v := TaskSet{Name: name}
+func (s *Store) CreateTask(ctx context.Context, name string) (Task, error) {
+	v := Task{Name: name}
 	err := s.db.QueryRowContext(ctx,
-		`INSERT INTO task_sets (name, position)
-		 VALUES (?1, (SELECT COALESCE(MAX(position), 0) + 1 FROM task_sets))
+		`INSERT INTO tasks (name, position)
+		 VALUES (?1, (SELECT COALESCE(MAX(position), 0) + 1 FROM tasks))
 		 RETURNING id, position`, name).Scan(&v.ID, &v.Position)
 	return v, wrap(err)
 }
 
-func (s *Store) UpdateTaskSet(ctx context.Context, id int, name string) (TaskSet, error) {
-	v := TaskSet{ID: id}
-	err := s.db.QueryRowContext(ctx,
-		`UPDATE task_sets SET name = ?2 WHERE id = ?1 RETURNING name, position`,
-		id, name).Scan(&v.Name, &v.Position)
-	return v, wrap(err)
-}
-
-func (s *Store) CreateTask(ctx context.Context, setID int, name string) (Task, error) {
-	v := Task{Name: name, SetID: setID}
-	err := s.db.QueryRowContext(ctx,
-		`INSERT INTO tasks (name, position, set_id)
-		 VALUES (?1, (SELECT COALESCE(MAX(position), 0) + 1 FROM tasks WHERE set_id = ?2), ?2)
-		 RETURNING id, position`, name, setID).Scan(&v.ID, &v.Position)
-	return v, wrap(err)
-}
-
-func (s *Store) UpdateTask(ctx context.Context, id int, name string) (Task, error) {
+func (s *Store) RenameTask(ctx context.Context, id int, name string) (Task, error) {
 	v := Task{ID: id}
 	err := s.db.QueryRowContext(ctx,
-		`UPDATE tasks SET name = ?2 WHERE id = ?1 RETURNING name, position, set_id`,
-		id, name).Scan(&v.Name, &v.Position, &v.SetID)
+		`UPDATE tasks SET name = ?2 WHERE id = ?1 RETURNING name, position`, id, name).
+		Scan(&v.Name, &v.Position)
 	return v, wrap(err)
 }
 
-func (s *Store) ReorderSubjects(ctx context.Context, ids []int) error {
-	return s.reorder(ctx, "subjects", ids)
+func (s *Store) DeleteTask(ctx context.Context, id int) error {
+	return s.exec(ctx, `DELETE FROM tasks WHERE id = ?1`, id)
+}
+
+func (s *Store) ReorderGroups(ctx context.Context, ids []int) error {
+	return s.reorder(ctx, "model_groups", ids)
+}
+
+func (s *Store) ReorderModels(ctx context.Context, ids []int) error {
+	return s.reorder(ctx, "models", ids)
 }
 
 func (s *Store) ReorderTasks(ctx context.Context, ids []int) error {
@@ -284,8 +295,14 @@ func (s *Store) reorder(ctx context.Context, table string, ids []int) error {
 	}
 	defer tx.Rollback()
 
+	var base int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COALESCE(MIN(position), 1) FROM `+table+` WHERE id IN (SELECT value FROM json_each(?1))`,
+		jsonIDs(ids)).Scan(&base); err != nil {
+		return err
+	}
 	for i, id := range ids {
-		res, err := tx.ExecContext(ctx, `UPDATE `+table+` SET position = ?2 WHERE id = ?1`, id, i+1)
+		res, err := tx.ExecContext(ctx, `UPDATE `+table+` SET position = ?2 WHERE id = ?1`, id, base+i)
 		if err != nil {
 			return wrap(err)
 		}
@@ -296,39 +313,163 @@ func (s *Store) reorder(ctx context.Context, table string, ids []int) error {
 	return tx.Commit()
 }
 
-func (s *Store) ArchiveTask(ctx context.Context, id int, archived bool) (Task, error) {
-	v := Task{ID: id}
-	err := s.db.QueryRowContext(ctx,
-		`UPDATE tasks SET archived = ?2, position = CASE WHEN ?2 THEN position
-		   ELSE (SELECT COALESCE(MAX(position), 0) + 1 FROM tasks t
-		         WHERE NOT t.archived AND t.set_id = tasks.set_id) END
-		 WHERE id = ?1 RETURNING name, position, archived, set_id`,
-		id, archived).Scan(&v.Name, &v.Position, &v.Archived, &v.SetID)
-	return v, wrap(err)
+func jsonIDs(ids []int) string {
+	b, _ := json.Marshal(ids)
+	return string(b)
 }
 
 func (s *Store) Scores(ctx context.Context) ([]Score, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT subject_id, task_id, value, computed FROM scores`)
+	rows, err := s.db.QueryContext(ctx, `SELECT model_id, task_id, value, computed FROM scores`)
 	if err != nil {
 		return nil, err
 	}
 	return collect(rows, func(r *sql.Rows) (Score, error) {
 		var v Score
-		return v, r.Scan(&v.SubjectID, &v.TaskID, &v.Value, &v.Computed)
+		return v, r.Scan(&v.ModelID, &v.TaskID, &v.Value, &v.Computed)
 	})
 }
 
-func (s *Store) SetScore(ctx context.Context, sc Score) error {
-	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO scores (subject_id, task_id, value, computed) VALUES (?1, ?2, ?3, ?4)
-		ON CONFLICT (subject_id, task_id)
+type execer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+func setScore(ctx context.Context, e execer, sc Score) error {
+	_, err := e.ExecContext(ctx, `
+		INSERT INTO scores (model_id, task_id, value, computed) VALUES (?1, ?2, ?3, ?4)
+		ON CONFLICT (model_id, task_id)
 		DO UPDATE SET value = EXCLUDED.value, computed = EXCLUDED.computed`,
-		sc.SubjectID, sc.TaskID, sc.Value, sc.Computed)
+		sc.ModelID, sc.TaskID, sc.Value, sc.Computed)
 	return wrap(err)
 }
 
-func (s *Store) DeleteScore(ctx context.Context, subjectID, taskID int) error {
-	return s.exec(ctx, `DELETE FROM scores WHERE subject_id = ?1 AND task_id = ?2`, subjectID, taskID)
+func (s *Store) SetScore(ctx context.Context, sc Score) error {
+	return setScore(ctx, s.db, sc)
+}
+
+func (s *Store) DeleteScore(ctx context.Context, modelID, taskID int) error {
+	return s.exec(ctx, `DELETE FROM scores WHERE model_id = ?1 AND task_id = ?2`, modelID, taskID)
+}
+
+func (s *Store) Submissions(ctx context.Context) ([]Submission, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT id, group_name, model_name, note, scores, created_at FROM submissions ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	return collect(rows, func(r *sql.Rows) (Submission, error) {
+		var v Submission
+		var raw string
+		if err := r.Scan(&v.ID, &v.Group, &v.Model, &v.Note, &raw, &v.CreatedAt); err != nil {
+			return v, err
+		}
+		return v, json.Unmarshal([]byte(raw), &v.Scores)
+	})
+}
+
+func (s *Store) PendingCount(ctx context.Context) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM submissions`).Scan(&n)
+	return n, err
+}
+
+func (s *Store) CreateSubmission(ctx context.Context, v Submission) (Submission, error) {
+	tasks, err := s.Tasks(ctx)
+	if err != nil {
+		return v, err
+	}
+	known := map[string]bool{}
+	for _, t := range tasks {
+		known[t.Name] = true
+	}
+	for name := range v.Scores {
+		if !known[name] {
+			return v, UnknownTaskError{name}
+		}
+	}
+	n, err := s.PendingCount(ctx)
+	if err != nil {
+		return v, err
+	}
+	if n >= MaxPending {
+		return v, ErrQueueFull
+	}
+	raw, err := json.Marshal(v.Scores)
+	if err != nil {
+		return v, err
+	}
+	err = s.db.QueryRowContext(ctx,
+		`INSERT INTO submissions (group_name, model_name, note, scores) VALUES (?1, ?2, ?3, ?4)
+		 RETURNING id, created_at`, v.Group, v.Model, v.Note, string(raw)).Scan(&v.ID, &v.CreatedAt)
+	return v, wrap(err)
+}
+
+func (s *Store) DeleteSubmission(ctx context.Context, id int) error {
+	return s.exec(ctx, `DELETE FROM submissions WHERE id = ?1`, id)
+}
+
+func (s *Store) ApproveSubmission(ctx context.Context, id int) (Model, error) {
+	var m Model
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return m, err
+	}
+	defer tx.Rollback()
+
+	var sub Submission
+	var raw string
+	if err := tx.QueryRowContext(ctx,
+		`SELECT group_name, model_name, note, scores FROM submissions WHERE id = ?1`, id).
+		Scan(&sub.Group, &sub.Model, &sub.Note, &raw); err != nil {
+		return m, wrap(err)
+	}
+	if err := json.Unmarshal([]byte(raw), &sub.Scores); err != nil {
+		return m, err
+	}
+
+	var groupID int
+	err = tx.QueryRowContext(ctx, `SELECT id FROM model_groups WHERE name = ?1`, sub.Group).Scan(&groupID)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = tx.QueryRowContext(ctx,
+			`INSERT INTO model_groups (name, position)
+			 VALUES (?1, (SELECT COALESCE(MAX(position), 0) + 1 FROM model_groups)) RETURNING id`,
+			sub.Group).Scan(&groupID)
+	}
+	if err != nil {
+		return m, wrap(err)
+	}
+
+	err = tx.QueryRowContext(ctx,
+		`UPDATE models SET group_id = ?2,
+		   note = CASE WHEN ?3 = '' THEN note ELSE ?3 END,
+		   position = CASE WHEN group_id IS ?2 THEN position
+		     ELSE (SELECT COALESCE(MAX(position), 0) + 1 FROM models) END
+		 WHERE name = ?1 RETURNING id, name, note, position, group_id`,
+		sub.Model, groupID, sub.Note).Scan(&m.ID, &m.Name, &m.Note, &m.Position, &m.GroupID)
+	if errors.Is(err, sql.ErrNoRows) {
+		m, err = createModel(ctx, tx, sub.Model, sub.Note, &groupID)
+	}
+	if err != nil {
+		return m, wrap(err)
+	}
+
+	for name, value := range sub.Scores {
+		var taskID int
+		if err := tx.QueryRowContext(ctx, `SELECT id FROM tasks WHERE name = ?1`, name).Scan(&taskID); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return m, UnknownTaskError{name}
+			}
+			return m, err
+		}
+		v := value
+		if err := setScore(ctx, tx, Score{ModelID: m.ID, TaskID: taskID, Value: &v, Computed: true}); err != nil {
+			return m, err
+		}
+	}
+
+	if _, err := tx.ExecContext(ctx, `DELETE FROM submissions WHERE id = ?1`, id); err != nil {
+		return m, err
+	}
+	return m, tx.Commit()
 }
 
 func (s *Store) exec(ctx context.Context, query string, args ...any) error {

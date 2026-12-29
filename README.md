@@ -1,6 +1,6 @@
 # Afro Sites
 
-Score board for subjects rated on a set of tasks (0–100). React + Go Fiber + SQLite, all in Docker.
+Score board for models rated on a list of tasks (0–100), grouped by base model. React + Go Fiber + SQLite, all in Docker.
 The whole database is one file, `afro.db` in the backend's `/data`.
 
 ## Develop
@@ -33,43 +33,19 @@ the tunnel.
 
 ## Use
 
-A **task set** is one generation of the benchmark: its own tasks *and* its own models, with
-its own numbers. Sets never mix — the picker in the header chooses one and every tab shows
-that set alone, so switching sets is like opening a different board. The set marked
-*default* is the one the board opens with.
+- **Chart** — bars per task, one bar per model. Pick the *Groups* to compare and the *Tasks*
+  to show; *only* next to an entry shows that one alone. Every group has its own colour, its
+  models are shades of it.
+- **Scores** — one section per group (e.g. `Qwen3.5 4B`), one table per model inside. Models
+  without a group are listed under *ungrouped*. Logged in: add groups and models, rename,
+  reorder with ↑ ↓, move a model to another group, type scores. Tick *Done* for a task that
+  is computed while the number is still pending.
+- **Tasks** — the task list. Add, rename, reorder, delete.
+- **Approve** — only when logged in. Everything sent to the API waits here, new models as well
+  as new numbers for existing ones, showing the current value next to the new one.
 
-Moving to a new generation therefore means creating a set, not editing the old one: the
-previous tasks, models and scores stay exactly where they are. Names only have to be unique
-inside a set, so the same model or task may appear in several generations as separate
-entries. Rename a set by typing over its title under *Tasks*.
-
-A model with no set yet is listed apart under *Scores*, locked, until a set is picked for
-it from its dropdown. Moving a model between sets never touches its scores — they hang on
-the task, so they reappear as soon as it is back in the set those tasks belong to.
-
-- **Chart** — the plot owns the card; the *Models* and *Tasks* pickers are two dropdowns in
-  its head, each showing how many of how many are on. Open one and click entries to toggle
-  them, with *All* / *None* and the model order inside. Group the bars `by task` or
-  `by subject`, or plot `by size`: a line per task over a logarithmic size axis, which is
-  where a scaling curve shows itself. Models without a size cannot be placed and stay out
-  of that view. Points are joined straight, never smoothed, so no value appears that was
-  not measured. `table` shows the raw numbers in every mode.
-- **Scores** — one table per model of the active set, task rows with a Done mark and the score. Tick *Done*
-  for a task that is computed while the number is still pending; typing a score ticks it.
-  Empty the score field to take the number back out. Tables reorder with ↑ ↓ while
-  `subject order` is `manual`. Mark a subject *reference* when it is not one of your own
-  benchmarks, and give it a size such as `0,8B`, `4B` or `700M` to sort by it; subjects
-  without a size are listed last.
-- **Tasks** — the task list of the active set. Add, rename, reorder, archive. The second
-  card creates further sets, switches between them and marks one as the default.
-- **Archive** — everything archived, models and tasks of every set together, each with
-  *restore*. Only visible while logged in.
-
-Nothing is ever deleted. *archive* takes a subject or a task out of the board while its
-scores stay in the database; an **Archive** list underneath brings it back with *restore*.
-A restored entry lands at the end of the order, since its old place was taken meanwhile.
-The archive is visible only once logged in — the API leaves archived rows out for everyone
-else.
+Deleting a model, group or task asks for the admin password again. Deleting a group keeps its
+models; they become ungrouped. Deleting a model or task removes its scores for good.
 
 Editing needs a password (no user name), kept in `localStorage`. It defaults to `admin`
 in the dev stack and comes from `ADMIN_PASSWORD` in the production one.
@@ -83,33 +59,12 @@ frontend/   React + Vite; dev server in development, nginx build in production
 
 ## API
 
-| Method | Path | Auth |
-|---|---|---|
-| POST | `/api/login` | — |
-| GET | `/api/session` | — |
-| GET | `/api/subjects`, `/api/tasks`, `/api/scores`, `/api/tasksets` | — |
-| POST/PATCH | `/api/subjects/:id`, `/api/tasks/:id`, `/api/tasksets/:id` | bearer |
-| PUT | `/api/subjects/:id/set`, `/api/tasksets/:id/default` | bearer |
-| PUT | `/api/subjects/order`, `/api/tasks/order` | bearer |
-| PUT | `/api/subjects/:id/archived`, `/api/tasks/:id/archived` | bearer |
-| PUT | `/api/scores` | bearer |
+See [API.md](API.md). Scripts submit results with `POST /api/submissions`, which needs no
+authentication and lands in *Approve*.
 
-`PUT /api/scores` takes `{subject_id, task_id, value, computed}`. A `value` implies
-`computed`; sending neither removes the row.
-
-`PATCH /api/subjects/:id` replaces the whole subject, so send `reference` and `size` along
-with `name` and `note` — a missing `reference` reads as `false`, a missing `size` as none.
-`size` is a parameter count in billions, so `0.8` is 0,8B.
-
-`PUT .../archived` takes `{archived}`. There is no delete route for subjects or tasks.
-
-`POST /api/tasks` needs `{name, set_id}`, `POST /api/subjects` takes `set_id` as well.
-Names are unique per set, not globally. `PUT /api/subjects/:id/set` takes `{set_id}` and
-moves a model, `null` putting it back among the unassigned. `PUT /api/tasksets/:id/default`
-makes a set the one the board opens with.
-
-A fresh database starts with one set named `Set 1`, marked default. Rename it to whatever
-the generation should be called.
+On its first start the backend migrates a database from the task-set version: the default
+set's tasks, models and scores are kept (archived ones come back), every other set is dropped.
+Take a backup first.
 
 ### Backup
 

@@ -1,25 +1,22 @@
 import { useEffect, useState } from "react";
-import ArchivePanel from "./components/ArchivePanel";
+import ApprovePanel from "./components/ApprovePanel";
 import FilterMenu from "./components/FilterMenu";
 import Login from "./components/Login";
 import ScoreChart from "./components/ScoreChart";
 import ScoreTables from "./components/ScoreTables";
-import SetPicker from "./components/SetPicker";
-import SortControl from "./components/SortControl";
 import TaskPanel from "./components/TaskPanel";
 import { api } from "./lib/api";
-import { seriesColor } from "./lib/colors";
-import { formatSize, sortSubjects, type SubjectSort } from "./lib/size";
+import { buckets as toBuckets, modelColors } from "./lib/buckets";
 import { useData } from "./lib/useData";
 import { useSelection } from "./lib/useSelection";
 
-type Tab = "chart" | "scores" | "tasks" | "archive";
+type Tab = "chart" | "scores" | "tasks" | "approve";
 
 const TABS: { id: Tab; label: string; adminOnly?: boolean }[] = [
   { id: "chart", label: "Chart" },
   { id: "scores", label: "Scores" },
   { id: "tasks", label: "Tasks" },
-  { id: "archive", label: "Archive", adminOnly: true },
+  { id: "approve", label: "Approve", adminOnly: true },
 ];
 
 const tabFromHash = (): Tab => {
@@ -30,10 +27,9 @@ const tabFromHash = (): Tab => {
 export default function App() {
   const [tab, setTab] = useState<Tab>(tabFromHash);
   const [admin, setAdmin] = useState(false);
-  const [sort, setSort] = useState<SubjectSort>("manual");
-  const [setId, setSetId] = useState<number | null>(null);
-  const data = useData();
-  const subjectFilter = useSelection();
+  const data = useData(admin);
+  const groupFilter = useSelection();
+  const modelFilter = useSelection();
   const taskFilter = useSelection();
 
   useEffect(() => {
@@ -49,29 +45,21 @@ export default function App() {
       .catch(() => setAdmin(false));
   }, []);
 
-  // An unset or stale id falls back to the default set, so the picker always has a value.
-  const defaultSet = data.taskSets.find((s) => s.default) ?? data.taskSets[0];
-  const activeSet = data.taskSets.find((s) => s.id === setId) ?? defaultSet;
-  const tasks = data.tasks.filter((t) => t.set_id === activeSet?.id);
-  // A set is a whole generation of the benchmark: its own tasks and its own subjects.
-  const setSubjects = data.subjects.filter((s) => s.set_id === activeSet?.id);
-  const unassigned = data.subjects.filter((s) => s.set_id === null);
-
-  // Colour follows the entity, not its rank, so sorting never repaints a series.
-  const subjectColor = (id: number) => seriesColor(setSubjects.findIndex((s) => s.id === id));
-  const taskColor = (id: number) => seriesColor(tasks.findIndex((t) => t.id === id));
-  const subjectOf = (id: number) => data.subjects.find((s) => s.id === id);
-  const anyReference = setSubjects.some((s) => s.reference);
-
-  const orderedSubjects = sortSubjects(setSubjects, sort);
-  const shownSubjects = orderedSubjects.filter((s) => subjectFilter.isShown(s.id));
-  const shownTasks = tasks.filter((t) => taskFilter.isShown(t.id));
-  const archivedCount = data.archivedSubjects.length + data.archivedTasks.length;
-  // A visitor landing on #archive has no such tab, so fall back to the board.
-  const activeTab: Tab = tab === "archive" && !admin ? "chart" : tab;
+  const all = toBuckets(data.groups, data.models);
+  const colorOf = modelColors(all);
+  const filled = all.filter((b) => b.models.length > 0);
+  const groupedModels = filled.flatMap((b) => b.models);
+  const groupName = (modelId: number) => filled.find((b) => b.models.some((m) => m.id === modelId))?.name ?? "";
+  const shownBuckets = filled
+    .filter((b) => groupFilter.isShown(b.id))
+    .map((b) => ({ ...b, models: b.models.filter((m) => modelFilter.isShown(m.id)) }))
+    .filter((b) => b.models.length > 0);
+  const shownTasks = data.tasks.filter((t) => taskFilter.isShown(t.id));
+  const activeTab: Tab = tab === "approve" && !admin ? "chart" : tab;
+  const pending = data.submissions.length;
 
   return (
-    <div className="app">
+    <div className={activeTab === "chart" ? "app app-fit" : "app"}>
       <header className="topbar">
         <h1>Afro Sites</h1>
         <nav className="tabs" role="tablist">
@@ -86,13 +74,10 @@ export default function App() {
               }}
             >
               {label}
-              {id === "archive" && archivedCount > 0 && (
-                <span className="tab-count">{archivedCount}</span>
-              )}
+              {id === "approve" && pending > 0 && <span className="tab-count">{pending}</span>}
             </button>
           ))}
         </nav>
-        <SetPicker sets={data.taskSets} value={activeSet?.id} onChange={setSetId} />
         <span className="spacer" />
         <Login admin={admin} onChange={setAdmin} />
       </header>
@@ -108,36 +93,45 @@ export default function App() {
 
         {!data.loading && activeTab === "chart" && (
           <ScoreChart
-            subjects={shownSubjects}
+            buckets={shownBuckets}
             tasks={shownTasks}
             cell={data.cell}
-            subjectColor={subjectColor}
-            taskColor={taskColor}
-            isReference={(id) => subjectOf(id)?.reference ?? false}
+            colorOf={colorOf}
             filters={
               <>
                 <FilterMenu
+                  label="Groups"
+                  items={filled}
+                  isShown={groupFilter.isShown}
+                  onToggle={groupFilter.toggle}
+                  onShowAll={groupFilter.showAll}
+                  onHideAll={() => groupFilter.hideAll(filled.map((b) => b.id))}
+                  onOnly={(id) => groupFilter.hideAll(filled.filter((b) => b.id !== id).map((b) => b.id))}
+                  colorOf={(id) => colorOf(filled.find((b) => b.id === id)?.models[0]?.id ?? -1)}
+                  metaOf={(id) => String(filled.find((b) => b.id === id)?.models.length ?? 0)}
+                />
+                <FilterMenu
                   label="Models"
-                  items={orderedSubjects}
-                  isShown={subjectFilter.isShown}
-                  onToggle={subjectFilter.toggle}
-                  onShowAll={subjectFilter.showAll}
-                  onHideAll={() => subjectFilter.hideAll(setSubjects.map((s) => s.id))}
-                  colorOf={subjectColor}
-                  isReference={(id) => subjectOf(id)?.reference ?? false}
-                  metaOf={(id) => formatSize(subjectOf(id)?.size)}
-                  note={anyReference ? "▨ reference" : undefined}
-                  extra={<SortControl value={sort} onChange={setSort} />}
+                  items={groupedModels}
+                  isShown={modelFilter.isShown}
+                  onToggle={modelFilter.toggle}
+                  onShowAll={modelFilter.showAll}
+                  onHideAll={() => modelFilter.hideAll(groupedModels.map((m) => m.id))}
+                  onOnly={(id) => {
+                    modelFilter.hideAll(groupedModels.filter((m) => m.id !== id).map((m) => m.id));
+                    groupFilter.showAll();
+                  }}
+                  colorOf={colorOf}
+                  sectionOf={groupName}
                 />
                 <FilterMenu
                   label="Tasks"
-                  items={tasks}
+                  items={data.tasks}
                   isShown={taskFilter.isShown}
                   onToggle={taskFilter.toggle}
                   onShowAll={taskFilter.showAll}
-                  onHideAll={() => taskFilter.hideAll(tasks.map((t) => t.id))}
-                  colorOf={taskColor}
-                  note={activeSet?.name}
+                  onHideAll={() => taskFilter.hideAll(data.tasks.map((t) => t.id))}
+                  onOnly={(id) => taskFilter.hideAll(data.tasks.filter((t) => t.id !== id).map((t) => t.id))}
                 />
               </>
             }
@@ -145,31 +139,12 @@ export default function App() {
         )}
 
         {!data.loading && activeTab === "scores" && (
-          <>
-            <SortControl value={sort} onChange={setSort} standalone />
-            <ScoreTables
-              data={data}
-              subjects={orderedSubjects}
-              unassigned={unassigned}
-              tasks={tasks}
-              activeSet={activeSet}
-              admin={admin}
-              manual={sort === "manual"}
-            />
-          </>
+          <ScoreTables data={data} buckets={all} admin={admin} colorOf={colorOf} />
         )}
 
-        {!data.loading && activeTab === "archive" && <ArchivePanel data={data} />}
+        {!data.loading && activeTab === "tasks" && <TaskPanel data={data} admin={admin} />}
 
-        {!data.loading && activeTab === "tasks" && (
-          <TaskPanel
-            data={data}
-            tasks={tasks}
-            taskSet={activeSet}
-            admin={admin}
-            onSelectSet={setSetId}
-          />
-        )}
+        {!data.loading && activeTab === "approve" && <ApprovePanel data={data} />}
       </main>
     </div>
   );

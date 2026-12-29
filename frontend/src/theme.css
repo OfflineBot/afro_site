@@ -1,29 +1,17 @@
-/* Catppuccin Mocha */
 :root {
-  --base: #1e1e2e;
-  --mantle: #181825;
-  --crust: #11111b;
-  --surface0: #313244;
-  --surface1: #45475a;
-  --overlay0: #6c7086;
-  --text: #cdd6f4;
-  --subtext0: #a6adc8;
-  --mauve: #cba6f7;
-  --red: #f38ba8;
-  --green: #a6e3a1;
-  --yellow: #f9e2af;
-  --blue: #89b4fa;
-
-  /* Chart series: Mocha hues re-stepped onto the dark lightness band so marks
-     separate under protanopia/deuteranopia against --base. Fixed order. */
-  --series-1: #a778db;
-  --series-2: #d87429;
-  --series-3: #00a999;
-  --series-4: #b68b00;
-  --series-5: #00a0d1;
-  --series-6: #54a950;
-  --series-7: #5991ed;
-  --series-8: #db668a;
+  --base: #161617;
+  --mantle: #19191a;
+  --crust: #111112;
+  --surface0: #2e2e31;
+  --surface1: #3e3e43;
+  --overlay0: #6e6d78;
+  --subtext0: #9998a8;
+  --text: #c9c7cd;
+  --accent: #ea83a5;
+  --red: #f5a191;
+  --green: #90b99f;
+  --yellow: #e6b99d;
+  --blue: #aca1cf;
 
   --radius: 8px;
   --gap: 16px;
@@ -66,9 +54,7 @@ select {
 
 /* layout */
 .app {
-  max-width: 1200px;
-  margin: 0 auto;
-  padding: 0 var(--gap) 64px;
+  padding: 0 clamp(10px, 2vw, 28px) 64px;
 }
 
 .topbar {
@@ -134,11 +120,6 @@ select {
   flex-wrap: wrap;
 }
 
-.grid-2 {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-  gap: var(--gap);
-}
 
 /* controls */
 input,
@@ -152,7 +133,7 @@ select {
 
 input:focus,
 select:focus {
-  outline: 2px solid var(--mauve);
+  outline: 2px solid var(--accent);
   outline-offset: -1px;
 }
 
@@ -173,8 +154,8 @@ input::placeholder {
 }
 
 .btn-primary {
-  background: var(--mauve);
-  border-color: var(--mauve);
+  background: var(--accent);
+  border-color: var(--accent);
   color: var(--crust);
   font-weight: 600;
 }
@@ -204,42 +185,10 @@ input::placeholder {
 }
 
 /* filter chips */
-.chips {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-}
 
-.chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  background: var(--crust);
-  border: 1px solid var(--surface0);
-  border-radius: 999px;
-  padding: 5px 12px;
-  cursor: pointer;
-  color: var(--subtext0);
-}
 
-.chip:hover {
-  border-color: var(--surface1);
-  color: var(--text);
-}
 
-.chip[aria-pressed="true"] {
-  background: var(--surface0);
-  border-color: var(--surface1);
-  color: var(--text);
-}
 
-.chip .swatch {
-  width: 10px;
-  height: 10px;
-  border-radius: 3px;
-  background: var(--overlay0);
-  flex: none;
-}
 
 /* tables */
 table {
@@ -264,7 +213,7 @@ th {
 }
 
 tbody tr:hover td {
-  background: #1b1b29;
+  background: #1d1d1f;
 }
 
 td.num,
@@ -284,11 +233,6 @@ th.num {
   font-variant-numeric: tabular-nums;
 }
 
-.name-cell {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
 
 /* misc */
 .muted {
@@ -399,7 +343,7 @@ dialog::backdrop {
 /* score tables */
 .tables {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
   gap: var(--gap);
   align-items: start;
 }
@@ -453,12 +397,9 @@ dialog::backdrop {
   font-size: 12px;
 }
 
-.narrow {
-  max-width: 520px;
-}
 
 input[type="checkbox"] {
-  accent-color: var(--mauve);
+  accent-color: var(--accent);
   width: 15px;
   height: 15px;
   cursor: pointer;
@@ -516,39 +457,10 @@ input[type="checkbox"]:disabled {
   font-size: 12px;
 }
 
-/* reference subjects: the hue stays the entity's, the texture marks the class */
-.swatch.ref {
-  background-image: repeating-linear-gradient(
-    45deg,
-    rgb(0 0 0 / 0.55) 0 2px,
-    transparent 2px 4px
-  );
-}
 
-.chip-ref {
-  border-style: dashed;
-}
 
-.filter-key {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-}
 
-.filter-key .swatch,
-.badge .swatch {
-  width: 10px;
-  height: 10px;
-  border-radius: 3px;
-  background-color: var(--overlay0);
-}
 
-.badge .swatch {
-  margin-right: 5px;
-  vertical-align: -1px;
-  display: inline-block;
-}
 
 .subtitle-row {
   gap: 8px;
@@ -560,96 +472,32 @@ input[type="checkbox"]:disabled {
   width: auto;
 }
 
-.subtitle-row .chip {
-  flex: none;
-  padding: 4px 9px;
-  font-size: 12px;
-}
 
 .chart-defs {
   position: absolute;
 }
 
-.sort-row {
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 14px;
-}
 
-.size-input {
-  flex: none;
-  width: 72px;
-  text-align: right;
-  background: none;
-  border-color: transparent;
-  color: var(--subtext0);
-}
 
-.size-input:hover {
-  border-color: var(--surface0);
-}
 
 .chip-meta {
   color: var(--overlay0);
   font-variant-numeric: tabular-nums;
 }
 
-.chip[aria-pressed="true"] .chip-meta {
-  color: var(--subtext0);
-}
 
-.archive-title {
-  color: var(--subtext0);
-}
 
-.archive-flat {
-  margin-top: 18px;
-  border-top: 1px solid var(--surface0);
-  padding-top: 14px;
-}
 
-.chip.archived {
-  color: var(--overlay0);
-  padding-right: 4px;
-}
 
-.chip.archived .btn-ghost {
-  font-size: 12px;
-  padding: 2px 7px;
-}
 
-.filter-note {
-  font-size: 12px;
-  color: var(--mauve);
-  border: 1px solid color-mix(in oklab, var(--mauve) 35%, var(--surface0));
-  border-radius: 999px;
-  padding: 2px 9px;
-}
 
 .filter-count {
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
 
-.set-picker {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 13px;
-}
 
-.set-picker select {
-  background: var(--crust);
-  color: var(--text);
-  border: 1px solid var(--surface0);
-  border-radius: 8px;
-  padding: 6px 10px;
-  cursor: pointer;
-}
 
-.set-picker select:hover {
-  border-color: var(--surface1);
-}
 
 .tab-count {
   margin-left: 6px;
@@ -661,15 +509,8 @@ input[type="checkbox"]:disabled {
   font-variant-numeric: tabular-nums;
 }
 
-.archive-kind {
-  width: 1px;
-  font-size: 12px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  white-space: nowrap;
-}
 
-.set-select {
+.pill-select {
   flex: none;
   background: var(--crust);
   color: var(--subtext0);
@@ -680,26 +521,13 @@ input[type="checkbox"]:disabled {
   cursor: pointer;
 }
 
-.set-select:hover {
+.pill-select:hover {
   border-color: var(--surface1);
   color: var(--text);
 }
 
-/* a model without a task set: visible, but no numbers go in yet */
-.table-card.locked {
-  border-style: dashed;
-  opacity: 0.85;
-}
 
-.table-card.locked .set-select {
-  border-color: var(--yellow);
-  color: var(--yellow);
-}
 
-.set-counts {
-  font-size: 12px;
-  white-space: nowrap;
-}
 
 
 /* the pickers live in the chart head; the lists only open when asked for */
@@ -730,7 +558,7 @@ input[type="checkbox"]:disabled {
 }
 
 .filter-count.narrowed {
-  color: var(--mauve);
+  color: var(--accent);
 }
 
 .caret {
@@ -760,9 +588,6 @@ input[type="checkbox"]:disabled {
   margin-bottom: 8px;
 }
 
-.filter-pop-extra {
-  margin-bottom: 8px;
-}
 
 .filter-list {
   display: flex;
@@ -810,4 +635,271 @@ input[type="checkbox"]:disabled {
   height: 10px;
   border-radius: 3px;
   flex: none;
+}
+
+.grow {
+  flex: 1;
+  min-width: 120px;
+}
+
+.btn-danger {
+  background: var(--red);
+  border-color: var(--red);
+  color: var(--crust);
+  font-weight: 600;
+}
+
+.btn-ghost.danger:hover {
+  color: var(--red);
+}
+
+.table-card {
+  border-top: 3px solid var(--surface0);
+}
+
+.note {
+  margin: 0 0 4px;
+  font-size: 13px;
+}
+
+/* groups on the scores tab */
+.add-card {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: var(--gap);
+}
+
+.add-col h2 {
+  margin-bottom: 10px;
+}
+
+.group {
+  margin-bottom: 28px;
+}
+
+.group-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 8px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--surface0);
+}
+
+.group-head h2 {
+  font-size: 17px;
+}
+
+.group-title {
+  font-size: 17px;
+  flex: 0 1 420px;
+  min-width: 160px;
+}
+
+.table-card .card-actions .btn-ghost {
+  padding: 4px 6px;
+}
+
+.group-count {
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.group-head .card-actions {
+  margin-left: auto;
+}
+
+.group-empty {
+  margin: 0 0 0 36px;
+}
+
+.caret-btn {
+  width: 28px;
+  padding: 2px 0;
+}
+
+.row-actions {
+  width: 1px;
+  white-space: nowrap;
+}
+
+/* chart */
+.chart-wrap {
+  height: clamp(320px, calc(100vh - 260px), 1000px);
+}
+
+.legend {
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.legend-group {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 14px;
+}
+
+.legend-title {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.filter-section {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--overlay0);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 8px 8px 2px;
+}
+
+.filter-line {
+  display: flex;
+  align-items: center;
+}
+
+.filter-line .only {
+  font-size: 12px;
+  opacity: 0;
+}
+
+.filter-line:hover .only,
+.filter-line .only:focus-visible {
+  opacity: 1;
+}
+
+/* approve */
+.submitted {
+  margin-left: auto;
+  font-size: 12px;
+}
+
+.submission-actions {
+  margin-top: 12px;
+}
+
+/* phones */
+@media (max-width: 640px) {
+  :root {
+    --gap: 12px;
+  }
+
+  .topbar {
+    padding: 12px 0;
+    margin-bottom: 14px;
+    gap: 8px;
+  }
+
+  .topbar h1 {
+    font-size: 16px;
+  }
+
+  .topbar .tabs {
+    order: 3;
+    width: 100%;
+    overflow-x: auto;
+  }
+
+  .tabs button {
+    flex: 1;
+    padding: 8px 10px;
+    white-space: nowrap;
+  }
+
+  .tables {
+    grid-template-columns: 1fr;
+  }
+
+  .chart-wrap {
+    height: 60vh;
+    min-height: 300px;
+  }
+
+  .filter-menu {
+    position: static;
+  }
+
+  .chart-head {
+    position: relative;
+  }
+
+  .filter-pop {
+    left: 0;
+    right: 0;
+    min-width: 0;
+  }
+
+  .filter-line .only {
+    opacity: 1;
+  }
+
+  .cell-input {
+    width: 64px;
+    font-size: 16px;
+  }
+
+  input,
+  select {
+    font-size: 16px;
+  }
+
+  .btn-ghost {
+    padding: 6px 8px;
+  }
+
+  dialog {
+    min-width: 0;
+    width: calc(100vw - 24px);
+  }
+
+  .group-empty {
+    margin-left: 0;
+  }
+
+  .group-head {
+    flex-wrap: wrap;
+  }
+
+  .group-title {
+    flex: 1 1 calc(100% - 44px);
+  }
+
+  .group-count {
+    margin-left: 36px;
+  }
+
+  .group-head h2 {
+    flex: 1;
+  }
+}
+
+/* the chart tab fills the screen exactly, nothing scrolls */
+.app-fit {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  padding-bottom: clamp(10px, 2vw, 28px);
+}
+
+.app-fit main {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.app-fit .chart-card {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 0;
+}
+
+.app-fit .chart-wrap {
+  flex: 1;
+  height: auto;
+  min-height: 220px;
 }
