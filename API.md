@@ -1,6 +1,6 @@
 # Afro Sites API
 
-Version 1. This contract is stable: paths, fields and status codes listed here do not change.
+Version 1.1. This contract is stable: paths, fields and status codes listed here do not change.
 New optional fields may be added to responses later; clients must ignore fields they do not know.
 
 Base URL: `https://afro.offlinebot.app/api` (locally `http://localhost:8764/api`).
@@ -11,6 +11,9 @@ All bodies are JSON (`Content-Type: application/json`). Errors always look like
 
 Agents only need one endpoint. It needs no authentication. A submission does **not** change the
 board: it waits in the *Approve* tab until an admin approves or rejects it.
+
+Submissions only ever add **new** models. A model that is already on the board is never
+changed through this endpoint; a name that exists is refused with `409`.
 
 ### `POST /submissions`
 
@@ -26,14 +29,12 @@ board: it waits in the *Approve* tab until an admin approves or rejects it.
 | Field | Type | Required | Rules |
 |---|---|---|---|
 | `group` | string | yes | 1–120 chars, trimmed. Group the model belongs to. Created on approve if it does not exist. |
-| `model` | string | yes | 1–120 chars, trimmed. Model names are unique across the board: the same name means the same model. |
-| `note` | string | no | up to 1000 chars. On approve it replaces the model's note; an empty note keeps the old one. |
+| `model` | string | yes | 1–120 chars, trimmed. Must not exist on the board yet (see `GET /models`); names are unique across the board. |
+| `note` | string | no | up to 1000 chars. |
 | `scores` | object | no | task name → number 0–100, at most 200 entries. Task names must match existing tasks exactly (see `GET /tasks`). |
 
-On approve:
-- a model with that name that does not exist yet is created in `group`;
-- an existing model is moved to `group` if it was elsewhere, and the scores sent overwrite
-  its scores for those tasks; tasks not sent stay untouched.
+On approve the model is created in `group` with the scores sent. The admin may correct the
+model name, group and note before approving, so the model can end up under a different name.
 
 Responses:
 
@@ -41,6 +42,7 @@ Responses:
 |---|---|
 | `201` | Accepted for review. Body: the stored submission (below). |
 | `400` | Invalid body, missing `group`/`model`, value outside 0–100, or `unknown task "X"`. |
+| `409` | `model already exists`: pick another name. |
 | `429` | 500 submissions are already pending; try again after the admin worked through them. |
 
 ```json
@@ -84,7 +86,7 @@ a missing or wrong one answers `403`.
 | Method | Path | Body | Returns |
 |---|---|---|---|
 | GET | `/submissions` | — | pending submissions, oldest first |
-| POST | `/submissions/:id/approve` | — | the created or updated model |
+| POST | `/submissions/:id/approve` | optional `{"model", "group", "note"}` | the created model; `409` if the name exists |
 | DELETE | `/submissions/:id` | — | `204`, submission rejected |
 | POST | `/groups` | `{"name"}` | `201` group |
 | PATCH | `/groups/:id` | `{"name"}` | group |
@@ -99,6 +101,10 @@ a missing or wrong one answers `403`.
 | PUT | `/tasks/order` | `{"ids": [..]}` | all tasks |
 | DELETE | `/tasks/:id` | — (+ `X-Admin-Password`) | `204`, task and its scores removed |
 | PUT | `/scores` | `{"model_id", "task_id", "value", "computed"}` | score, or `204` when removed |
+
+`POST /submissions/:id/approve` uses the submitted values for every field left out; with no
+body it approves the submission as sent. It never overwrites a model: a name that exists by then
+answers `409 model already exists` and the submission stays pending.
 
 `PUT /*/order` takes the ids in their new order; the ids may be a subset (e.g. the models of
 one group), which are then ordered among themselves.

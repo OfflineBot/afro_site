@@ -307,7 +307,39 @@ func (s *server) approveSubmission(c *fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	v, err := s.st.ApproveSubmission(c.Context(), id)
+	var body struct {
+		Model *string `json:"model"`
+		Group *string `json:"group"`
+		Note  *string `json:"note"`
+	}
+	if len(c.Body()) > 0 {
+		if err := c.BodyParser(&body); err != nil {
+			return fiber.NewError(fiber.StatusBadRequest, "invalid body")
+		}
+	}
+	var o store.Override
+	if body.Model != nil {
+		name, err := cleanName(*body.Model)
+		if err != nil {
+			return fiber.NewError(fiber.StatusBadRequest, "model: "+err.(*fiber.Error).Message)
+		}
+		o.Model = &name
+	}
+	if body.Group != nil {
+		name, err := cleanName(*body.Group)
+		if err != nil {
+			return fiber.NewError(fiber.StatusBadRequest, "group: "+err.(*fiber.Error).Message)
+		}
+		o.Group = &name
+	}
+	if body.Note != nil {
+		note, err := cleanNote(*body.Note)
+		if err != nil {
+			return err
+		}
+		o.Note = &note
+	}
+	v, err := s.st.ApproveSubmission(c.Context(), id, o)
 	return respond(c, v, err)
 }
 
@@ -402,6 +434,8 @@ func errorHandler(c *fiber.Ctx, err error) error {
 		err = fiber.NewError(fiber.StatusConflict, "name already exists")
 	case errors.Is(err, store.ErrInvalidRef):
 		err = fiber.NewError(fiber.StatusBadRequest, "unknown model, group or task")
+	case errors.Is(err, store.ErrModelExists):
+		err = fiber.NewError(fiber.StatusConflict, "model already exists")
 	case errors.Is(err, store.ErrQueueFull):
 		err = fiber.NewError(fiber.StatusTooManyRequests, "too many pending submissions")
 	case errors.As(err, &unknown):

@@ -88,6 +88,7 @@ export const api = {
   setScore: (score: Score) => request<Score | void>("PUT", "/scores", score),
 
   submissions: () => request<Submission[]>("GET", "/submissions"),
-  approve: (id: number) => request<Model>("POST", `/submissions/${id}/approve`),
+  approve: (id: number, edit?: { model: string; group: string; note: string }) =>
+    request<Model>("POST", `/submissions/${id}/approve`, edit),
   reject: (id: number) => request<void>("DELETE", `/submissions/${id}`),
 };

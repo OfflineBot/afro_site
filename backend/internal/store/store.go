@@ -21,6 +21,8 @@ var ErrInvalidRef = errors.New("invalid reference")
 
 var ErrQueueFull = errors.New("queue full")
 
+var ErrModelExists = errors.New("model exists")
+
 type UnknownTaskError struct{ Name string }
 
 func (e UnknownTaskError) Error() string { return fmt.Sprintf("unknown task %q", e.Name) }
@@ -386,6 +388,14 @@ func (s *Store) CreateSubmission(ctx context.Context, v Submission) (Submission,
 			return v, UnknownTaskError{name}
 		}
 	}
+	var exists bool
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT EXISTS (SELECT 1 FROM models WHERE name = ?1)`, v.Model).Scan(&exists); err != nil {
+		return v, err
+	}
+	if exists {
+		return v, ErrModelExists
+	}
 	n, err := s.PendingCount(ctx)
 	if err != nil {
 		return v, err
@@ -407,7 +417,13 @@ func (s *Store) DeleteSubmission(ctx context.Context, id int) error {
 	return s.exec(ctx, `DELETE FROM submissions WHERE id = ?1`, id)
 }
 
-func (s *Store) ApproveSubmission(ctx context.Context, id int) (Model, error) {
+type Override struct {
+	Model *string
+	Group *string
+	Note  *string
+}
+
+func (s *Store) ApproveSubmission(ctx context.Context, id int, o Override) (Model, error) {
 	var m Model
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -425,6 +441,24 @@ func (s *Store) ApproveSubmission(ctx context.Context, id int) (Model, error) {
 	if err := json.Unmarshal([]byte(raw), &sub.Scores); err != nil {
 		return m, err
 	}
+	if o.Model != nil {
+		sub.Model = *o.Model
+	}
+	if o.Group != nil {
+		sub.Group = *o.Group
+	}
+	if o.Note != nil {
+		sub.Note = *o.Note
+	}
+
+	var exists bool
+	if err := tx.QueryRowContext(ctx,
+		`SELECT EXISTS (SELECT 1 FROM models WHERE name = ?1)`, sub.Model).Scan(&exists); err != nil {
+		return m, err
+	}
+	if exists {
+		return m, ErrModelExists
+	}
 
 	var groupID int
 	err = tx.QueryRowContext(ctx, `SELECT id FROM model_groups WHERE name = ?1`, sub.Group).Scan(&groupID)
@@ -438,16 +472,7 @@ func (s *Store) ApproveSubmission(ctx context.Context, id int) (Model, error) {
 		return m, wrap(err)
 	}
 
-	err = tx.QueryRowContext(ctx,
-		`UPDATE models SET group_id = ?2,
-		   note = CASE WHEN ?3 = '' THEN note ELSE ?3 END,
-		   position = CASE WHEN group_id IS ?2 THEN position
-		     ELSE (SELECT COALESCE(MAX(position), 0) + 1 FROM models) END
-		 WHERE name = ?1 RETURNING id, name, note, position, group_id`,
-		sub.Model, groupID, sub.Note).Scan(&m.ID, &m.Name, &m.Note, &m.Position, &m.GroupID)
-	if errors.Is(err, sql.ErrNoRows) {
-		m, err = createModel(ctx, tx, sub.Model, sub.Note, &groupID)
-	}
+	m, err = createModel(ctx, tx, sub.Model, sub.Note, &groupID)
 	if err != nil {
 		return m, wrap(err)
 	}

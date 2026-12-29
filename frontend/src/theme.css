@@ -772,8 +772,12 @@ input[type="checkbox"]:disabled {
 
 /* approve */
 .submitted {
-  margin-left: auto;
+  margin: 2px 0 0;
   font-size: 12px;
+}
+
+.submission-note {
+  width: 100%;
 }
 
 .submission-actions {
@@ -902,4 +906,17 @@ input[type="checkbox"]:disabled {
   flex: 1;
   height: auto;
   min-height: 220px;
+}
+
+.table-card input.editable {
+  border-color: var(--surface0);
+  padding-left: 8px;
+}
+
+.table-card input.editable:hover {
+  border-color: var(--surface1);
+}
+
+.submission-note {
+  margin-top: 6px;
 }

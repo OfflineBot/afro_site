@@ -41,8 +41,9 @@ the tunnel.
   reorder with ↑ ↓, move a model to another group, type scores. Tick *Done* for a task that
   is computed while the number is still pending.
 - **Tasks** — the task list. Add, rename, reorder, delete.
-- **Approve** — only when logged in. Everything sent to the API waits here, new models as well
-  as new numbers for existing ones, showing the current value next to the new one.
+- **Approve** — only when logged in. Models sent to the API wait here. Name, group and note can
+  be corrected before approving. The API only ever adds new models: a name that is already on
+  the board is refused, so nothing is overwritten.
 
 Deleting a model, group or task asks for the admin password again. Deleting a group keeps its
 models; they become ungrouped. Deleting a model or task removes its scores for good.
